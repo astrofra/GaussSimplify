@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.26)
 project(gauss_simplify
-    VERSION 0.1.3
+    VERSION 0.2.0
     DESCRIPTION "3D Gaussian Splat simplification library"
     LANGUAGES CXX
 )
@@ -9,6 +9,8 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 include(CTest)
+option(GS_BUILD_BENCHMARKS "Build the optional benchmark executable" OFF)
+option(GS_NATIVE_ARCH "Optimize for the build machine instead of the target baseline" OFF)
 
 # Generate version header
 configure_file(
@@ -33,7 +35,8 @@ else()
     FetchContent_Declare(
         gauss_forge
         GIT_REPOSITORY https://github.com/3dgscloud/GaussForge.git
-        GIT_TAG        v0.5.5
+        GIT_TAG        2ad4a38557dd47d130fd8717971e230a18ff9a72
+        PATCH_COMMAND ${CMAKE_COMMAND} -DSOURCE=<SOURCE_DIR> -P ${CMAKE_CURRENT_SOURCE_DIR}/cmakes/prepare_gauss_forge.cmake
     )
 endif()
 FetchContent_MakeAvailable(gauss_forge)
@@ -81,7 +84,7 @@ else()
         # GCC/Clang Release optimizations
         add_compile_options(-O3 -flto -funroll-loops -fomit-frame-pointer -ftree-vectorize)
 
-        if(NOT EMSCRIPTEN)
+        if(NOT EMSCRIPTEN AND GS_NATIVE_ARCH)
             add_compile_options(-march=native)
         endif()
     endif()
@@ -95,6 +98,7 @@ add_library(gauss_simplify_lib STATIC
     src/simplify_activate.cpp
     src/simplify_prune.cpp
     src/simplify_merge.cpp
+    src/simplify_coverage.cpp
 )
 target_include_directories(gauss_simplify_lib PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include
@@ -135,7 +139,7 @@ endif()
 # --------------------------------------------------------
 # 8. Benchmarks (not built for WASM)
 # --------------------------------------------------------
-if(NOT EMSCRIPTEN)
+if(NOT EMSCRIPTEN AND GS_BUILD_BENCHMARKS)
     add_subdirectory(benchmarks)
 endif()
 

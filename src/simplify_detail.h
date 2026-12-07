@@ -87,7 +87,8 @@ float compute_edge_cost_euclidean(const ActivatedCloud& cloud, int i, int j);
 void compute_edge_costs(const ActivatedCloud& cloud,
                         const std::vector<std::pair<int, int>>& edges,
                         const std::vector<float>& point_weights,
-                        std::vector<float>& costs);
+                        std::vector<float>& costs,
+                        const SimplifyOptions& options = {});
 
 void greedy_pairs_from_edges(const std::vector<std::pair<int, int>>& edges,
                              const std::vector<float>& costs,
@@ -100,6 +101,10 @@ void merge_pairs(const ActivatedCloud& input,
                  const std::vector<std::pair<int, int>>& pairs,
                  std::vector<uint8_t>& used,
                  std::vector<int>& keep_idx,
-                 ActivatedCloud& out);
+                 ActivatedCloud& out, bool fit_opacity = false);
+
+std::array<float, 2> fit_coverage(const std::array<float, 9>& a, const std::array<float, 9>& b,
+    const std::array<float, 9>& merged, const std::array<float, 3>& da, const std::array<float, 3>& db,
+    float alpha_a, float alpha_b);
 
 } // namespace gs::detail

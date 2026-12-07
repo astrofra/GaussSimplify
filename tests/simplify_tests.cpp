@@ -6,6 +6,7 @@
 #include "gf/core/gauss_ir.h"
 #include "gf/core/validate.h"
 #include "simplify_math.h"
+#include "simplify_detail.h"
 
 #include <gtest/gtest.h>
 
@@ -1096,4 +1097,146 @@ TEST(Simplify, KeepRegionMergedPointMovesAcrossBoundary) {
 
     const auto validation = gf::ValidateBasic(output, true);
     EXPECT_TRUE(validation.message.empty()) << validation.message;
+}
+
+TEST(MergeSelection, ConflictsDoNotExposeAnUnsortedTail) {
+    // The three cheapest edges conflict. Selecting three pairs must continue
+    // in cost order, not through partial_sort's unspecified remainder.
+    const std::vector<std::pair<int, int>> edges = {
+        {0, 1}, {0, 2}, {1, 3}, {4, 5}, {6, 7}, {4, 6}, {2, 3}};
+    const std::vector<float> costs = {0, 1, 2, 100, 101, 102, 3};
+    std::vector<size_t> order;
+    std::vector<uint8_t> used;
+    std::vector<std::pair<int, int>> pairs;
+    gs::detail::greedy_pairs_from_edges(edges, costs, 8, 3, order, used, pairs);
+    EXPECT_EQ(pairs, (std::vector<std::pair<int, int>>{{0, 1}, {2, 3}, {4, 5}}));
+}
+
+TEST(MergeSelection, EqualCostsFollowInputEdgeOrder) {
+    const std::vector<std::pair<int, int>> edges = {{0, 1}, {0, 2}, {1, 3}, {2, 3}};
+    std::vector<size_t> order;
+    std::vector<uint8_t> used;
+    std::vector<std::pair<int, int>> pairs;
+    gs::detail::greedy_pairs_from_edges(edges, {1, 1, 1, 1}, 4, 2, order, used, pairs);
+    EXPECT_EQ(pairs, (std::vector<std::pair<int, int>>{{0, 1}, {2, 3}}));
+}
+
+namespace {
+std::vector<float> appearance_costs(const gf::GaussianCloudIR& ir) {
+    gs::SimplifyOptions options;
+    options.metric = gs::MergeMetric::Appearance;
+    std::vector<float> costs;
+    gs::detail::compute_edge_costs(gs::detail::activate_from_ir(ir), {{0, 1}, {0, 2}}, {}, costs, options);
+    return costs;
+}
+std::vector<PointSpec> appearance_fixture() {
+    std::vector<PointSpec> points(3);
+    points[1].position[0] = 0.01f;
+    points[2].position[0] = 0.02f;
+    return points;
+}
+}
+
+TEST(AppearanceMetric, ProtectsDCContrastOverNearestNeighbor) {
+    auto points = appearance_fixture();
+    points[1].color = {3, -3, 0};
+    const auto costs = appearance_costs(make_cloud(points));
+    EXPECT_GT(costs[0], costs[1]);
+    auto ir = make_cloud(points);
+    gs::SimplifyOptions options;
+    options.ratio = 2.0 / 3; options.opacity_prune_threshold = 0;
+    options.metric = gs::MergeMetric::Appearance;
+    gs::SimplifyAuditTrail audit;
+    expect_ok(gs::simplify_with_audit(ir, audit, options));
+    ASSERT_EQ(audit.merges.size(), 1u);
+    EXPECT_EQ(audit.merges[0].left, 0);
+    EXPECT_EQ(audit.merges[0].right, 2);
+}
+
+TEST(AppearanceMetric, ConsidersHigherSHWithIdenticalDC) {
+    auto ir = make_cloud(appearance_fixture());
+    ir.meta.shDegree = 3;
+    ir.sh.assign(3 * 45, 0);
+    ir.sh[45 + 44] = 5; // Last SH3 coefficient, not just SH1 or DC.
+    const auto costs = appearance_costs(ir);
+    EXPECT_GT(costs[0], costs[1]);
+}
+
+TEST(AppearanceMetric, ProtectsCrossingThinSplats) {
+    auto points = appearance_fixture();
+    for (auto& p : points) p.log_scale = {0, -6, -6};
+    points[1].rotation = {std::sqrt(0.5f), 0, 0, std::sqrt(0.5f)};
+    const auto costs = appearance_costs(make_cloud(points));
+    EXPECT_GT(costs[0], costs[1]);
+    EXPECT_TRUE(std::isfinite(costs[0]));
+}
+
+TEST(AppearanceMetric, OpacityChangesPriority) {
+    auto points = appearance_fixture();
+    const auto opaque = appearance_costs(make_cloud(points));
+    for (auto& p : points) p.alpha = 0.001f;
+    const auto transparent = appearance_costs(make_cloud(points));
+    EXPECT_LT(transparent[0], opaque[0]);
+}
+
+TEST(AppearanceMetric, UniformScalingPreservesRanking) {
+    auto points = appearance_fixture();
+    points[1].color = {1, 0, 0};
+    const auto original = appearance_costs(make_cloud(points));
+    for (auto& p : points) {
+        for (auto& v : p.position) v *= 0.001f;
+        for (auto& v : p.log_scale) v += std::log(0.001f);
+    }
+    const auto scaled = appearance_costs(make_cloud(points));
+    for (size_t i = 0; i < original.size(); ++i)
+        EXPECT_NEAR(scaled[i] / original[i], 1e-6, 1e-10);
+}
+
+TEST(AppearanceMetric, InvalidWeightRejected) {
+    gs::SimplifyOptions options;
+    options.appearance_weight = -1;
+    EXPECT_FALSE(gs::simplify(make_cloud(appearance_fixture()), options).ok());
+}
+
+TEST(Simplify, LargeNeighborhoodDoesNotOverflowStackStorage) {
+    std::vector<PointSpec> points(140);
+    for (size_t i = 0; i < points.size(); ++i) points[i].position[0] = float(i) * 0.1f;
+    gs::SimplifyOptions options;
+    options.knn_k = 128; options.ratio = 0.5;
+    const auto out = expect_ok(gs::simplify(make_cloud(points), options));
+    EXPECT_EQ(out.numPoints, 70);
+}
+
+TEST(CoverageFit, ReducesAlphaImageErrorForCoincidentSplats) {
+    const std::array<float, 9> covariance{1,0,0,0,1,0,0,0,1};
+    const auto fit = gs::detail::fit_coverage(covariance, covariance, covariance, {0,0,0}, {0,0,0}, 0.6f, 0.8f);
+    double legacy_error = 0, fitted_error = 0;
+    for (int y = -200; y <= 200; ++y) for (int x = -200; x <= 200; ++x) {
+        const double r2 = (x*x + y*y) * 0.0009;
+        const double g = std::exp(-0.5 * r2);
+        const double target = 1.4 * g - 0.48 * g * g;
+        const double legacy = 0.92 * g;
+        const double fitted = fit[0] * std::exp(-0.5 * r2 / (fit[1] * fit[1]));
+        legacy_error += (target - legacy) * (target - legacy);
+        fitted_error += (target - fitted) * (target - fitted);
+    }
+    EXPECT_LT(fitted_error, legacy_error * 0.8);
+    EXPECT_GT(fit[0], 0); EXPECT_LT(fit[0], 1);
+}
+
+TEST(CoverageFit, TransparentPartnerPreservesSingleGaussian) {
+    const std::array<float, 9> covariance{1,0,0,0,1,0,0,0,1};
+    const auto fit = gs::detail::fit_coverage(covariance, covariance, covariance, {0,0,0}, {0,0,0}, 0.7f, 0);
+    EXPECT_NEAR(fit[0], 0.7f, 1e-6);
+    EXPECT_EQ(fit[1], 1);
+}
+
+TEST(CoverageFit, FiniteAndSymmetricForThinEllipsoids) {
+    const std::array<float, 9> a{1,0,0,0,1e-8f,0,0,0,0.25f};
+    const std::array<float, 9> b{0.25f,0,0,0,1e-8f,0,0,0,1};
+    const std::array<float, 9> m{0.625f,0,0,0,1e-8f,0,0,0,0.625f};
+    const auto x = gs::detail::fit_coverage(a, b, m, {0.1f,0,0}, {-0.1f,0,0}, 0.9f, 0.2f);
+    const auto y = gs::detail::fit_coverage(b, a, m, {-0.1f,0,0}, {0.1f,0,0}, 0.2f, 0.9f);
+    EXPECT_TRUE(std::isfinite(x[0])); EXPECT_TRUE(std::isfinite(x[1]));
+    EXPECT_NEAR(x[0], y[0], 1e-6); EXPECT_EQ(x[1], y[1]);
 }

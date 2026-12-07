@@ -62,6 +62,9 @@ void PrintUsage() {
               << "  --ratio <float>           Target ratio (default: 0.1)\n"
               << "  --target <int>            Target count (overrides --ratio)\n"
               << "  --knn <int>               kNN neighbors (default: 16)\n"
+              << "  --metric <name>           Merge ranking: distance (default) or appearance\n"
+              << "  --appearance-weight <n>   Directional RGB error weight (default: 4)\n"
+              << "  --opacity-mode <name>     legacy (default) or coverage fitting\n"
               << "  --merge-cap <float>       Merge cap per pass (default: 0.5)\n"
               << "  --prune-threshold <float> Opacity prune threshold (default: 0.1)\n"
               << "  --sh-degree <int>         Target SH degree 0-3 (default: keep original)\n"
@@ -127,6 +130,16 @@ int main(int argc, char** argv) {
                 target_count = std::stoi(val);
             } else if (flag == "--knn") {
                 options.knn_k = std::stoi(val);
+            } else if (flag == "--metric") {
+                if (val == "appearance") options.metric = gs::MergeMetric::Appearance;
+                else if (val == "distance") options.metric = gs::MergeMetric::Distance;
+                else { std::cerr << "Unknown merge metric: " << val << "\n"; return 1; }
+            } else if (flag == "--appearance-weight") {
+                options.appearance_weight = std::stof(val);
+            } else if (flag == "--opacity-mode") {
+                if (val == "coverage") options.fit_opacity = true;
+                else if (val == "legacy") options.fit_opacity = false;
+                else { std::cerr << "Unknown opacity mode: " << val << "\n"; return 1; }
             } else if (flag == "--merge-cap") {
                 options.merge_cap = std::stod(val);
             } else if (flag == "--prune-threshold") {
@@ -189,6 +202,8 @@ int main(int argc, char** argv) {
     auto ir = std::move(ir_or.value());
 
     std::cerr << "Input: " << ir.numPoints << " points\n";
+    std::cerr << "Merge metric: " << (options.metric == gs::MergeMetric::Appearance ? "appearance" : "distance")
+              << "; opacity: " << (options.fit_opacity ? "coverage" : "legacy") << "\n";
 
     // Override ratio with explicit target count
     if (use_target_count && ir.numPoints > 0) {

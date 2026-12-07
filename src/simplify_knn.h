@@ -65,14 +65,14 @@ using KDTree = nanoflann::KDTreeSingleIndexAdaptor<
         const int tid = 0;
 #endif
         auto& edge_keys = thread_keys[static_cast<size_t>(tid)];
+        const size_t query_count = static_cast<size_t>(std::min(count, k_eff + 1));
+        std::vector<size_t> ret_indices_buf(query_count);
+        std::vector<double> out_dists_sqr_buf(query_count);
 
         #pragma omp for schedule(dynamic, 64)
         for (int i = 0; i < count; ++i) {
-            const size_t query_count = static_cast<size_t>(std::min(count, k_eff + 1));
-            size_t ret_indices_buf[64];
-            double out_dists_sqr_buf[64];
             nanoflann::KNNResultSet<double> result_set(query_count);
-            result_set.init(ret_indices_buf, out_dists_sqr_buf);
+            result_set.init(ret_indices_buf.data(), out_dists_sqr_buf.data());
             const double query[3] = {
                 static_cast<double>(positions[static_cast<size_t>(i) * 3 + 0]),
                 static_cast<double>(positions[static_cast<size_t>(i) * 3 + 1]),
@@ -80,12 +80,12 @@ using KDTree = nanoflann::KDTreeSingleIndexAdaptor<
             };
             index.findNeighbors(result_set, query, nanoflann::SearchParameters(0.0f, true));
 
-            const size_t take = std::min(static_cast<size_t>(k_eff),
-                result_set.size() > 0 ? result_set.size() - 1 : size_t{0});
-            for (size_t j = 0; j < take; ++j) {
-                const int neighbor = static_cast<int>(ret_indices_buf[j + 1]);
+            size_t taken = 0;
+            for (size_t j = 0; j < result_set.size() && taken < size_t(k_eff); ++j) {
+                const int neighbor = static_cast<int>(ret_indices_buf[j]);
                 if (neighbor < 0 || neighbor == i)
                     continue;
+                ++taken; // Coincident points can precede the query itself.
                 const int u = std::min(i, neighbor);
                 const int v = std::max(i, neighbor);
                 edge_keys.push_back(

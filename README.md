@@ -12,7 +12,33 @@
 
 </div>
 
-A high-performance 3D Gaussian Splat simplification library. Reduces point count while preserving visual quality using kNN-based merge candidate selection and moment-matching pair merging.
+A C++17 3D Gaussian Splat simplification library and command-line tool. Reduction is lossy; compare rendered images at your intended viewing distances.
+
+## Astrofra quality fork
+
+This fork adds an opt-in appearance/coverage mode for HARFANG asset cooking:
+
+```bash
+./build/gauss_simplify input.ply output.ply --target 50000 \
+  --metric appearance --opacity-mode coverage --prune-threshold 0 --sh-degree 3
+```
+
+The pair score considers covariance overlap and orientation, opacity, projected
+area, and all retained SH coefficients. The merge fits projected alpha coverage
+over seven directions, including overlap, with opacity constrained below one.
+It also corrects the greedy selector's traversal of an unsorted edge tail,
+adds deterministic tie-breaking, and fixes kNN storage for neighborhoods above
+63 points and query exclusion with coincident centers.
+
+CLI and C++ defaults remain distance ranking and legacy opacity; they include
+the corrected selector and therefore are not bitwise upstream-compatible.
+For C++, set `options.metric = gs::MergeMetric::Appearance` and
+`options.fit_opacity = true`. WASM wrappers do not expose these new options yet.
+See [QUALITY.md](QUALITY.md) for the model, limitations and measured Saari results.
+
+GaussForge is pinned to `2ad4a38557dd47d130fd8717971e230a18ff9a72`.
+Portable CPU compilation is the default (`GS_NATIVE_ARCH=OFF`);
+`GS_BUILD_BENCHMARKS=ON` enables the optional benchmark dependency/target.
 
 ## Features
 
@@ -42,7 +68,7 @@ cmake --build build
 Dependencies (auto-fetched via FetchContent):
 - [GaussForge](https://github.com/3dgscloud/GaussForge) — format I/O
 - [nanoflann](https://github.com/jlblancoc/nanoflann) — KD-tree for kNN
-- OpenMP — parallel computation (optional, desktop only)
+- OpenMP — required by the desktop build; disabled for WebAssembly
 
 ### CLI Usage
 
@@ -67,6 +93,9 @@ Dependencies (auto-fetched via FetchContent):
 | `--ratio <float>` | 0.1 | Target count as fraction of input |
 | `--target <int>` | — | Target count (overrides --ratio) |
 | `--knn <int>` | 16 | kNN neighbors for merge graph |
+| `--metric <name>` | distance | `distance` or covariance/SH-aware `appearance` ranking |
+| `--appearance-weight <float>` | 4 | Weight of spherical-mean RGB coefficient error; finite and nonnegative |
+| `--opacity-mode <name>` | legacy | `legacy` probabilistic OR or projected `coverage` fitting |
 | `--merge-cap <float>` | 0.5 | Max fraction merged per pass |
 | `--prune-threshold <float>` | 0.1 | Opacity pruning threshold |
 | `--sor-nb <int>` | 0 | SOR: kNN neighbors (0=disabled) |

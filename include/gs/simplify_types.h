@@ -10,6 +10,8 @@
 
 namespace gs {
 
+enum class MergeMetric { Distance, Appearance };
+
 struct AABBRegion {
     float min_x, min_y, min_z;
     float max_x, max_y, max_z;
@@ -30,6 +32,9 @@ struct SimplifyOptions {
                                           //   Typical range: 2.0-10.0 for visible effect.
                                           //   The total point count is still controlled by ratio; weight only biases merge priority.
     std::vector<AABBRegion> keep_regions;  // AABB regions to preserve. Empty = no region bias.
+    MergeMetric metric = MergeMetric::Distance; // Appearance adds covariance, opacity and all retained SH bands.
+    float appearance_weight = 4.0f;        // Weight of mean directional RGB error (Appearance only).
+    bool fit_opacity = false;              // Fit projected alpha coverage when merging.
 };
 
 using ProgressCallback = std::function<bool(float progress, const std::string& stage)>;

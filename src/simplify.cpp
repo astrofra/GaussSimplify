@@ -53,6 +53,8 @@ gf::Expected<gf::GaussianCloudIR> simplify_impl(
     try {
         if (input.numPoints <= 0 || input.positions.empty())
             return gf::MakeError("Splat simplify: input is empty");
+        if (!std::isfinite(options.appearance_weight) || options.appearance_weight < 0)
+            return gf::MakeError("Splat simplify: appearance weight must be finite and nonnegative");
 
         if (!report_progress(progress, 0.0f, "Activating"))
             return gf::MakeError("Cancelled");
@@ -133,7 +135,6 @@ gf::Expected<gf::GaussianCloudIR> simplify_impl(
         const int32_t pass_merge_cap = pass_merge_cap_for(input_count, options.merge_cap);
 
         // Scratch buffers (reused across passes)
-        std::vector<CacheEntry> cache;
         std::vector<float> costs;
         std::vector<size_t> order;
         std::vector<uint8_t> used_rows;
@@ -159,7 +160,7 @@ gf::Expected<gf::GaussianCloudIR> simplify_impl(
             // Compute edge costs
             if (!report_progress(progress, pass_progress + 0.01f, pass_prefix + "computing edge costs"))
                 return gf::MakeError("Cancelled");
-            compute_edge_costs(current, edges, point_weights, costs);
+            compute_edge_costs(current, edges, point_weights, costs, options);
 
             // Select pairs
             if (!report_progress(progress, pass_progress + 0.02f, pass_prefix + "selecting pairs"))
@@ -177,7 +178,7 @@ gf::Expected<gf::GaussianCloudIR> simplify_impl(
             if (!report_progress(progress, pass_progress + 0.03f,
                                  pass_prefix + "merging " + std::to_string(pairs.size()) + " pairs"))
                 return gf::MakeError("Cancelled");
-            merge_pairs(current, pairs, used_rows, keep_idx, scratch);
+            merge_pairs(current, pairs, used_rows, keep_idx, scratch, options.fit_opacity);
             std::swap(current, scratch);
 
             // Rebuild point_weights after merge (point indices change)
